@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Whisker Village</title>
+<meta name="claude:search" content="Whisker Village is a small 3D browser game where you play as a cat roaming a low-poly town of houses, shops, streets and parks. You walk with WASD or a touch joystick, hold Shift to run, press Space to hop, and look around by dragging or moving the mouse. Other village cats wander the streets while you explore. A simple third-person cat exploration sandbox, like a tiny Stray or Animal Crossing style town to stroll through.">
+<style>
+  :root{ --ink:#2b211c; --cream:#f7efe3; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0e1116;
+    font-family:ui-rounded,"Segoe UI Rounded","Nunito",system-ui,-apple-system,sans-serif;color:var(--cream)}
+  canvas{display:block}
+  #ui{position:fixed;inset:0;pointer-events:none}
+  .card{background:rgba(24,19,16,.72);backdrop-filter:blur(10px);border:1px solid rgba(255,235,205,.16);
+    border-radius:16px;padding:14px 16px}
+  /* start screen */
+  #start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(120% 100% at 50% 0%,#3a2f44 0%,#171a21 60%,#0e1116 100%);z-index:30;text-align:center;padding:20px}
+  #start .inner{max-width:420px;width:100%}
+  h1{font-size:clamp(28px,7vw,44px);margin:0 0 6px;letter-spacing:-.5px}
+  h1 span{color:#ffc46b}
+  .sub{opacity:.78;font-size:14px;line-height:1.5;margin:0 0 20px}
+  .swatches{display:flex;gap:10px;justify-content:center;margin:0 0 18px}
+  .sw{width:44px;height:44px;border-radius:50%;border:3px solid transparent;cursor:pointer;pointer-events:auto;
+    transition:transform .12s ease, border-color .12s ease}
+  .sw:hover{transform:translateY(-3px)}
+  .sw[aria-pressed="true"]{border-color:#ffc46b;transform:translateY(-3px)}
+  button.play{pointer-events:auto;border:0;border-radius:999px;padding:14px 34px;font:inherit;font-weight:700;font-size:17px;
+    background:linear-gradient(#ffd79a,#f5a94e);color:#3a2410;cursor:pointer;box-shadow:0 10px 24px rgba(0,0,0,.4)}
+  button.play:active{transform:translateY(1px)}
+  button.play[disabled]{filter:grayscale(.6);cursor:default}
+  .keys{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:18px;font-size:12.5px;opacity:.7}
+  kbd{background:rgba(255,255,255,.12);border-radius:6px;padding:2px 7px;font-family:inherit;font-size:11.5px}
+  /* hud */
+  #hud{position:absolute;left:14px;top:14px;font-size:12.5px;line-height:1.7;opacity:.9}
+  #hud b{color:#ffc46b;font-weight:700}
+  #gait{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);font-size:13px;letter-spacing:.14em;
+    text-transform:uppercase;opacity:.55}
+  /* touch */
+  #stick{position:absolute;left:24px;bottom:24px;width:132px;height:132px;border-radius:50%;
+    background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18);pointer-events:auto;display:none;touch-action:none}
+  #nub{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;
+    background:rgba(255,220,170,.5)}
+  #btns{position:absolute;right:24px;bottom:30px;display:none;flex-direction:column;gap:12px;pointer-events:auto}
+  .tbtn{width:74px;height:74px;border-radius:50%;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.1);
+    color:#fff;font:inherit;font-size:12px;font-weight:700;letter-spacing:.06em;touch-action:none}
+  .tbtn.on{background:rgba(255,196,107,.5)}
+  #loadwrap{height:6px;background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden;margin:4px 0 16px;display:none}
+  #loadbar{height:100%;width:0%;background:#ffc46b;transition:width .2s}
+  @media (pointer:coarse){ #stick,#btns{display:flex} }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="hud" class="card">
+    <div><b>WASD</b> walk &nbsp; <b>Shift</b> run &nbsp; <b>Space</b> hop</div>
+    <div><b>Drag / mouse</b> look &nbsp; <b>Wheel</b> zoom</div>
+  </div>
+  <div id="gait">padding along</div>
+  <div id="stick"><div id="nub"></div></div>
+  <div id="btns">
+    <button class="tbtn" id="bRun">RUN</button>
+    <button class="tbtn" id="bJump">HOP</button>
+  </div>
+</div>
+
+<div id="start"><div class="inner">
+  <h1>Whisker <span>Village</span></h1>
+  <p class="sub">A little town with no people in it — only cats. Pick your fur and go wander the streets, parks and parking lots.</p>
+  <div class="swatches" id="sw"></div>
+  <div id="loadwrap"><div id="loadbar"></div></div>
+  <button class="play" id="play" disabled>Loading village…</button>
+  <div class="keys">
+    <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</span>
+    <span><kbd>Shift</kbd> run</span>
+    <span><kbd>Space</kbd> hop</span>
+    <span><kbd>Esc</kbd> free the mouse</span>
+  </div>
+</div></div>
+
+<script type="importmap">
+{"imports":{"three":"./lib/three.module.min.js","three/addons/":"./lib/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+/* ---------------- renderer / scene ---------------- */
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xbfd8ea);
+scene.fog = new THREE.Fog(0xbfd8ea, 90, 300);
+
+const camera = new THREE.PerspectiveCamera(58, innerWidth/innerHeight, 0.1, 1200);
+
+scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x7b6c58, 1.5));
+const sun = new THREE.DirectionalLight(0xffeccf, 2.2);
+sun.position.set(60, 90, 40);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048,2048);
+const d = 70;
+Object.assign(sun.shadow.camera, {left:-d, right:d, top:d, bottom:-d, near:1, far:320});
+sun.shadow.bias = -0.0008;
+scene.add(sun);
+const sunTarget = new THREE.Object3D(); scene.add(sunTarget); sun.target = sunTarget;
+
+/* ---------------- cat ---------------- */
+const FURS = [
+  {name:'ginger',  body:0xe08a3c, belly:0xf7d9b4, dark:0xb8651f},
+  {name:'tuxedo',  body:0x2e2a2a, belly:0xf4f0e8, dark:0x151313},
+  {name:'grey',    body:0x8d93a0, belly:0xdfe3ea, dark:0x5d626d},
+  {name:'cream',   body:0xf0ddc0, belly:0xfff8ec, dark:0xc9ab85},
+  {name:'calico',  body:0xf6ece0, belly:0xffffff, dark:0x6b4a3a},
+];
+let furIndex = 0;
+
+function makeCat(fur, scale=1){
+  const g = new THREE.Group();
+  const M = c => new THREE.MeshStandardMaterial({color:c, roughness:.85, metalness:0, flatShading:true});
+  const mBody = M(fur.body), mBelly = M(fur.belly), mDark = M(fur.dark), mPink = M(0xe79aa5);
+
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.15,0.46,4,10), mBody);
+  body.rotation.x = Math.PI/2; body.position.set(0,0.30,0);
+  const belly = new THREE.Mesh(new THREE.CapsuleGeometry(0.115,0.40,4,8), mBelly);
+  belly.rotation.x = Math.PI/2; belly.position.set(0,0.235,0.02);
+
+  const headPivot = new THREE.Group(); headPivot.position.set(0,0.40,0.34);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.155,12,10), mBody);
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.085,10,8), mBelly); snout.position.set(0,-0.045,0.11);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022,6,6), mPink); nose.position.set(0,-0.035,0.185);
+  const eyeG = new THREE.SphereGeometry(0.028,8,8), eyeM = M(0x20311f);
+  const e1 = new THREE.Mesh(eyeG,eyeM), e2 = new THREE.Mesh(eyeG,eyeM);
+  e1.position.set(-0.062,0.03,0.125); e2.position.set(0.062,0.03,0.125);
+  const earG = new THREE.ConeGeometry(0.058,0.1,4);
+  const a1 = new THREE.Mesh(earG, mDark), a2 = new THREE.Mesh(earG, mDark);
+  a1.position.set(-0.085,0.145,-0.01); a1.rotation.set(0,Math.PI/4,-0.25);
+  a2.position.set( 0.085,0.145,-0.01); a2.rotation.set(0,Math.PI/4, 0.25);
+  headPivot.add(head,snout,nose,e1,e2,a1,a2);
+
+  const legs = [];
+  const legG = new THREE.CapsuleGeometry(0.045,0.17,3,6);
+  for (const [i,[x,z]] of [[-0.1,0.22],[0.1,0.22],[-0.1,-0.2],[0.1,-0.2]].entries()){
+    const pivot = new THREE.Group(); pivot.position.set(x,0.28,z);
+    const leg = new THREE.Mesh(legG, i<2?mBody:mDark); leg.position.y = -0.115;
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.05,8,6), mBelly); paw.position.y = -0.205; paw.scale.set(1,.7,1.15);
+    pivot.add(leg,paw); legs.push(pivot); g.add(pivot);
+  }
+
+  const tail = new THREE.Group(); tail.position.set(0,0.36,-0.28);
+  const segs = [];
+  let parent = tail;
+  for (let i=0;i<5;i++){
+    const s = new THREE.Group(); s.position.y = i?0.085:0;
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.035-i*0.004,0.07,3,6), i===4?mBelly:mBody);
+    m.position.y = 0.045; s.add(m); parent.add(s); parent = s; segs.push(s);
+  }
+  tail.rotation.x = -0.5;
+
+  g.add(body,belly,headPivot,tail);
+  g.traverse(o=>{ if(o.isMesh){o.castShadow=true;} });
+  g.scale.setScalar(scale);
+  return {group:g, legs, headPivot, tailSegs:segs, tail};
+}
+
+function animateCat(cat, t, speed){
+  const amp = Math.min(speed/5,1);
+  const f = 2 + speed*2.1;
+  cat.legs.forEach((l,i)=>{
+    const ph = (i===0||i===3) ? 0 : Math.PI;
+    l.rotation.x = Math.sin(t*f+ph)*0.7*amp;
+  });
+  cat.group.position.y += Math.abs(Math.sin(t*f))*0.025*amp;
+  cat.tail.rotation.x = -0.5 - amp*0.35 + Math.sin(t*2.2)*0.1;
+  cat.tailSegs.forEach((s,i)=>{ s.rotation.z = Math.sin(t*(2.6+speed*0.5) - i*0.5)*(0.12+amp*0.1); });
+  cat.headPivot.rotation.z = Math.sin(t*f*0.5)*0.05*amp;
+}
+
+/* ---------------- world load ---------------- */
+const GROUND_MATS = new Set(['ground','parks','lot_pads','parking','parking_stripes','lot_ledges','gravel','streets']);
+const groundMeshes = [], blockers = [], waterMeshes = [];
+let village = null;
+
+const bar = document.getElementById('loadbar'), wrap = document.getElementById('loadwrap'), playBtn = document.getElementById('play');
+wrap.style.display='block';
+
+new GLTFLoader().load('village.glb', gltf=>{
+  village = gltf.scene;
+  village.traverse(o=>{
+    if(!o.isMesh) return;
+    o.castShadow = true; o.receiveShadow = true;
+    const mat = o.material && o.material.name || '';
+    if (GROUND_MATS.has(mat)) groundMeshes.push(o);
+    if (mat === 'water'){ waterMeshes.push(o); groundMeshes.push(o); }
+    if (mat === 'backdrop'){ o.castShadow = false; o.receiveShadow = false; }
+    if (o.material) o.material.flatShading = true, o.material.needsUpdate = true;
+  });
+  // solid things you cannot walk through
+  village.traverse(o=>{
+    if (o.isMesh && ['buildings','fences','hedges','retaining_walls','vehicle'].includes(o.material?.name||'')){
+      if (o.material.name === 'buildings' || o.material.name === 'vehicle'){
+        const b = new THREE.Box3().setFromObject(o);
+        if (b.max.y - b.min.y > 0.6) blockers.push(b.expandByScalar(-0.05));
+      }
+    }
+  });
+  scene.add(village);
+  playBtn.disabled = false; playBtn.textContent = 'Enter the village';
+  wrap.style.display = 'none';
+}, e=>{ if(e.total) bar.style.width = (e.loaded/e.total*100).toFixed(0)+'%'; },
+   err=>{ playBtn.textContent='Could not load the village'; console.error(err); });
+
+/* ---------------- player ---------------- */
+let player = makeCat(FURS[0], 1.35);
+scene.add(player.group);
+const pos = new THREE.Vector3(0, 4, 12);
+let facing = Math.PI, vy = 0, onGround = true, speedNow = 0;
+const vel = new THREE.Vector3();
+
+function setFur(i){
+  furIndex = i;
+  scene.remove(player.group);
+  player = makeCat(FURS[i], 1.35);
+  scene.add(player.group);
+}
+
+/* npc cats */
+const npcs = [];
+const spawnSpots = [[-7,8],[8,-6],[-26,25],[5,40],[25,19],[-15,44],[14,-44],[30,51],[-30,-23],[40,10]];
+for (let i=0;i<spawnSpots.length;i++){
+  const c = makeCat(FURS[i%FURS.length], 1.15);
+  c.group.position.set(spawnSpots[i][0], 5, spawnSpots[i][1]);
+  c.state = {dir:Math.random()*Math.PI*2, timer:Math.random()*3, spd:0};
+  scene.add(c.group); npcs.push(c);
+}
+
+/* ---------------- ground + collision ---------------- */
+const ray = new THREE.Raycaster();
+ray.far = 80;
+const down = new THREE.Vector3(0,-1,0);
+const tmp = new THREE.Vector3();
+
+function sampleGround(x, z, fromY){
+  ray.set(tmp.set(x, fromY + 6, z), down);
+  const hits = ray.intersectObjects(groundMeshes, false);
+  if (!hits.length) return null;
+  const h = hits[0];
+  return { y: h.point.y, water: waterMeshes.includes(h.object) };
+}
+
+function blocked(x, z, r){
+  for (const b of blockers){
+    if (x + r > b.min.x && x - r < b.max.x && z + r > b.min.z && z - r < b.max.z) return true;
+  }
+  return false;
+}
+
+function moveWithCollision(p, dx, dz, r){
+  if (!blocked(p.x+dx, p.z, r)) p.x += dx;
+  if (!blocked(p.x, p.z+dz, r)) p.z += dz;
+}
+
+/* ---------------- input ---------------- */
+const keys = Object.create(null);
+addEventListener('keydown', e=>{
+  keys[e.code] = true;
+  if (e.code === 'Space') e.preventDefault();
+});
+addEventListener('keyup', e=>{ keys[e.code] = false; });
+
+let yaw = Math.PI, pitch = 0.22, dist = 5.2;
+let dragging = false, lastX = 0, lastY = 0, locked = false;
+
+const cv = renderer.domElement;
+cv.addEventListener('pointerdown', e=>{
+  if (e.pointerType === 'mouse' && !locked){ try{ cv.requestPointerLock?.(); }catch(err){} }
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+});
+addEventListener('pointerup', ()=> dragging = false);
+addEventListener('pointermove', e=>{
+  if (locked){ yaw -= e.movementX*0.0022; pitch = clamp(pitch + e.movementY*0.0018, 0.03, 1.05); return; }
+  if (!dragging) return;
+  yaw -= (e.clientX-lastX)*0.005; pitch = clamp(pitch + (e.clientY-lastY)*0.004, 0.03, 1.05);
+  lastX = e.clientX; lastY = e.clientY;
+});
+document.addEventListener('pointerlockchange', ()=>{ locked = document.pointerLockElement === cv; });
+addEventListener('wheel', e=>{ dist = clamp(dist + e.deltaY*0.004, 2.2, 14); }, {passive:true});
+
+/* touch */
+const stick = document.getElementById('stick'), nub = document.getElementById('nub');
+let joy = {x:0,y:0,active:false};
+let touchRun = false, touchJump = false;
+stick.addEventListener('pointerdown', e=>{ joy.active = true; stick.setPointerCapture(e.pointerId); joyMove(e); });
+stick.addEventListener('pointermove', e=>{ if(joy.active) joyMove(e); });
+stick.addEventListener('pointerup', ()=>{ joy = {x:0,y:0,active:false}; nub.style.transform=''; });
+function joyMove(e){
+  const r = stick.getBoundingClientRect();
+  let x = (e.clientX - r.left - r.width/2)/(r.width/2), y = (e.clientY - r.top - r.height/2)/(r.height/2);
+  const m = Math.hypot(x,y); if (m>1){ x/=m; y/=m; }
+  joy.x = x; joy.y = y;
+  nub.style.transform = `translate(${x*42}px,${y*42}px)`;
+}
+const bRun = document.getElementById('bRun'), bJump = document.getElementById('bJump');
+bRun.addEventListener('pointerdown', ()=>{ touchRun = !touchRun; bRun.classList.toggle('on', touchRun); });
+bJump.addEventListener('pointerdown', ()=>{ touchJump = true; });
+
+const clamp = (v,a,b)=> v<a?a:v>b?b:v;
+const lerpA = (a,b,t)=>{ let d2 = ((b-a+Math.PI)%(Math.PI*2)+Math.PI*2)%(Math.PI*2)-Math.PI; return a + d2*t; };
+
+/* ---------------- start ---------------- */
+const swWrap = document.getElementById('sw');
+FURS.forEach((f,i)=>{
+  const b = document.createElement('button');
+  b.className = 'sw'; b.title = f.name; b.setAttribute('aria-pressed', i===0);
+  b.style.background = `linear-gradient(145deg,#${f.body.toString(16).padStart(6,'0')} 55%,#${f.belly.toString(16).padStart(6,'0')})`;
+  b.onclick = ()=>{ setFur(i); [...swWrap.children].forEach((c,j)=> c.setAttribute('aria-pressed', i===j)); };
+  swWrap.appendChild(b);
+});
+let running = false;
+playBtn.onclick = ()=>{
+  document.getElementById('start').style.display='none';
+  running = true;
+  if (matchMedia('(pointer:fine)').matches) try{ cv.requestPointerLock?.(); }catch(err){}
+};
+
+/* ---------------- loop ---------------- */
+const WALK = 2.6, RUN = 7.0, GRAV = 20, JUMP = 6.2;
+const camPos = new THREE.Vector3();
+const clock = new THREE.Clock();
+let t = 0;
+
+function tick(){
+  requestAnimationFrame(tick);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (!village){ renderer.render(scene,camera); return; }
+  t += dt;
+
+  // intent
+  let ix = 0, iz = 0;
+  if (running){
+    if (keys.KeyW||keys.ArrowUp) iz -= 1;
+    if (keys.KeyS||keys.ArrowDown) iz += 1;
+    if (keys.KeyA||keys.ArrowLeft) ix -= 1;
+    if (keys.KeyD||keys.ArrowRight) ix += 1;
+    if (joy.active){ ix += joy.x; iz += joy.y; }
+  }
+  const mag = Math.min(Math.hypot(ix,iz),1);
+  const run = keys.ShiftLeft || keys.ShiftRight || touchRun;
+  const target = mag * (run ? RUN : WALK);
+
+  // camera-relative direction
+  if (mag > 0.01){
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const dir = new THREE.Vector3(fx*(-iz) + (-fz)*ix, 0, fz*(-iz) + fx*ix).normalize();
+    vel.lerp(dir.multiplyScalar(target), 1 - Math.pow(0.0015, dt));
+    facing = lerpA(facing, Math.atan2(dir.x, dir.z), 1 - Math.pow(0.0004, dt));
+  } else {
+    vel.lerp(tmp.set(0,0,0), 1 - Math.pow(0.0001, dt));
+  }
+  speedNow = vel.length();
+  if (speedNow < 0.02) vel.set(0,0,0);
+
+  moveWithCollision(pos, vel.x*dt, vel.z*dt, 0.32);
+
+  // ground / water / jump
+  const g = sampleGround(pos.x, pos.z, pos.y);
+  if (g && g.water){ // cats refuse the water: step back out
+    moveWithCollision(pos, -vel.x*dt*1.2, -vel.z*dt*1.2, 0.32);
+    vel.multiplyScalar(0.2);
+  }
+  const gy = (g && !g.water) ? g.y : pos.y - 0.001;
+  if (onGround && (keys.Space || touchJump)){ vy = JUMP; onGround = false; }
+  touchJump = false;
+  vy -= GRAV*dt;
+  pos.y += vy*dt;
+  if (pos.y <= gy){ pos.y = gy; vy = 0; onGround = true; }
+  pos.x = clamp(pos.x, -170, 170); pos.z = clamp(pos.z, -170, 170);
+
+  player.group.position.copy(pos);
+  player.group.rotation.y = facing;
+  animateCat(player, t, onGround ? speedNow : 0);
+  if (!onGround) player.legs.forEach(l=> l.rotation.x = -0.45);
+
+  // npcs
+  for (const c of npcs){
+    const s = c.state;
+    s.timer -= dt;
+    if (s.timer <= 0){ s.timer = 2+Math.random()*4; s.dir += (Math.random()-0.5)*2.4; s.spd = Math.random()<0.25 ? 0 : (Math.random()<0.3 ? 3.4 : 1.6); }
+    const p = c.group.position;
+    const nx = Math.sin(s.dir)*s.spd*dt, nz = Math.cos(s.dir)*s.spd*dt;
+    const before = p.x+','+p.z;
+    moveWithCollision(p, nx, nz, 0.3);
+    if (before === p.x+','+p.z && s.spd>0) s.dir += 2.2;
+    const gg = sampleGround(p.x, p.z, p.y);
+    if (gg && !gg.water) p.y += (gg.y - p.y)*Math.min(1, dt*12);
+    else { p.x -= nx*2; p.z -= nz*2; s.dir += 2.6; }
+    if (Math.hypot(p.x,p.z) > 160){ s.dir = Math.atan2(-p.x,-p.z); }
+    c.group.rotation.y = lerpA(c.group.rotation.y, s.dir, 1-Math.pow(0.002,dt));
+    animateCat(c, t + p.x, s.spd);
+  }
+
+  // camera
+  const look = tmp.set(pos.x, pos.y + 0.85, pos.z);
+  const want = new THREE.Vector3(
+    pos.x + Math.sin(yaw)*Math.cos(pitch)*dist,
+    pos.y + 0.9 + Math.sin(pitch)*dist,
+    pos.z + Math.cos(yaw)*Math.cos(pitch)*dist);
+  // don't let the camera sit inside a wall
+  let dCam = dist;
+  const toCam = want.clone().sub(look);
+  ray.set(look, toCam.clone().normalize()); ray.far = dCam;
+  const hit = ray.intersectObject(village, true);
+  if (hit.length) dCam = Math.max(2.0, hit[0].distance - 0.3);
+  ray.far = 80;
+  camPos.copy(look).add(toCam.normalize().multiplyScalar(dCam));
+  camera.position.lerp(camPos, 1 - Math.pow(0.0008, dt));
+  camera.lookAt(look);
+
+  sun.position.set(pos.x+60, pos.y+90, pos.z+40);
+  sunTarget.position.copy(pos);
+
+  document.getElementById('gait').textContent =
+    speedNow < 0.1 ? 'sitting still' : speedNow > WALK+0.6 ? 'running!' : 'padding along';
+
+  renderer.render(scene, camera);
+}
+tick();
+
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
